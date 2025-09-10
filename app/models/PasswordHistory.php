@@ -1,10 +1,10 @@
 <?php
 class PasswordHistory {
-    private $conn;
+    private $db;
     private $table = 'adm_password_history';
 
-    public function __construct($db) {
-        $this->conn = $db;
+    public function __construct() {
+        $this->db = new Database();
     }
 
     /**
@@ -14,28 +14,28 @@ class PasswordHistory {
      * @return bool True if the password has been used before, false otherwise.
      */
     public function isPasswordReused(int $userId, string $newPasswordHash): bool {
-        $query = "SELECT password_hash FROM 
+        $sql = "SELECT password_hash FROM 
                   (SELECT password_hash FROM " . $this->table . " WHERE user_id = :userId ORDER BY created_on DESC LIMIT 6) AS last_passwords 
                   WHERE password_hash = :newPasswordHash";
         
-        $stmt = $this->conn->prepare($query);
-        $stmt->bindParam(':userId', $userId);
-        $stmt->bindParam(':newPasswordHash', $newPasswordHash);
-        $stmt->execute();
-        
-        return $stmt->rowCount() > 0;
+        $params = [
+            'userId' => $userId,
+            'newPasswordHash' => $newPasswordHash
+        ];
+
+        return $this->db->execute($sql, $params)->rowCount() > 0;
     }
 
     /**
      * Saves a new password hash to the user's history.
      * @param int $userId The ID of the user.
      * @param string $passwordHash The new password hash to save.
+     * @return bool
      */
     public function save(int $userId, string $passwordHash) {
-        $query = "INSERT INTO " . $this->table . " (user_id, password_hash) VALUES (:userId, :passwordHash)";
-        $stmt = $this->conn->prepare($query);
-        $stmt->bindParam(':userId', $userId);
-        $stmt->bindParam(':passwordHash', $passwordHash);
-        $stmt->execute();
+        return $this->db->insert($this->table, [
+            'user_id' => $userId,
+            'password_hash' => $passwordHash
+        ]);
     }
 }

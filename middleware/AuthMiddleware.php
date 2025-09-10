@@ -42,13 +42,14 @@ class AuthMiddleware {
             self::sendError(401, 'Access denied. The token is malformed.');
         }
         $jwt = $matches[1];
+        error_log("DEBUG: JWT extracted: " . $jwt);
 
         // 4. Try to decode and verify the token
         try {
             $decoded = JWT::decode($jwt, new Key($secret_key, 'HS256'));
             // Store the decoded payload so controllers can access it
             self::$decoded_token = $decoded;
-
+        
         } catch (ExpiredException $e) {
             self::sendError(401, 'Access denied. The provided token has expired.');
         } catch (SignatureInvalidException $e) {

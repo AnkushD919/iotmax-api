@@ -1,10 +1,10 @@
 <?php
 class User {
-    private $conn;
+    private $db;
     private $table = 'adm_account';
 
-    public function __construct($db) {
-        $this->conn = $db;
+    public function __construct() {
+        $this->db = new Database();
     }
 
     /**
@@ -13,71 +13,153 @@ class User {
      * @return array|false
      */
     public function findByUsername($username) {
-        $query = "SELECT * FROM " . $this->table . " WHERE Username = :username LIMIT 1";
-        
-        $stmt = $this->conn->prepare($query);
-        $stmt->bindParam(':username', $username);
-        $stmt->execute();
-
-        if ($stmt->rowCount() > 0) {
-            return $stmt->fetch(PDO::FETCH_ASSOC);
-        }
-        return false;
+        return $this->db->select($this->table, [
+            'where' => ['Username' => $username],
+            'single' => true
+        ]);
     }
 
     /**
      * Reset the fail_login_attempt counter for a user.
      * @param int $id The user's ID
+     * @return int
      */
     public function resetFailLoginAttempts($id) {
-        $query = "UPDATE " . $this->table . " SET fail_login_attempt = 0 WHERE id = :id";
-        $stmt = $this->conn->prepare($query);
-        $stmt->bindParam(':id', $id);
-        $stmt->execute();
+        return $this->db->update($this->table, ['fail_login_attempt' => 0], ['id' => $id]);
     }
 
     /**
      * Updates a user's password and resets the force_password_change flag.
      * @param int $id The user's ID.
      * @param string $newPasswordHash The new, hashed password.
-     * @return bool True on success, false on failure.
+     * @return int
      */
     public function updatePassword($id, $newPasswordHash) {
-        // You might want to add password history checks here in the future
-        $query = "UPDATE " . $this->table . " 
-                  SET Password = :password, force_password_change = 0 
-                  WHERE id = :id";
-        
-        $stmt = $this->conn->prepare($query);
-        $stmt->bindParam(':password', $newPasswordHash);
-        $stmt->bindParam(':id', $id);
-
-        return $stmt->execute();
+        return $this->db->update($this->table, [
+            'Password' => $newPasswordHash,
+            'force_password_change' => 0
+        ], ['id' => $id]);
     }
 
-        /**
+    /**
      * Increments the fail_login_attempt counter and locks the account if the threshold is reached.
      * @param int $id The user's ID
      */
     public function updateFailLoginAttempts($id) {
-        $query = "UPDATE " . $this->table . " SET fail_login_attempt = fail_login_attempt + 1 WHERE id = :id";
-        $stmt = $this->conn->prepare($query);
-        $stmt->bindParam(':id', $id);
-        $stmt->execute();
+        return $this->db->transaction(function($db) use ($id) {
+            $db->execute("UPDATE " . $this->table . " SET fail_login_attempt = fail_login_attempt + 1 WHERE id = :id", ['id' => $id]);
+            
+            $user = $db->select($this->table, [
+                'columns' => 'fail_login_attempt',
+                'where' => ['id' => $id],
+                'single' => true
+            ]);
 
-        // After incrementing, check if the account should be locked
-        $checkQuery = "SELECT fail_login_attempt FROM " . $this->table . " WHERE id = :id";
-        $checkStmt = $this->conn->prepare($checkQuery);
-        $checkStmt->bindParam(':id', $id);
-        $checkStmt->execute();
-        $attempts = $checkStmt->fetchColumn();
+            if ($user && $user['fail_login_attempt'] >= 5) {
+                $db->update($this->table, ['status' => 'locked'], ['id' => $id]);
+            }
+        });
+    }
 
-        if ($attempts >= 5) {
-            $lockQuery = "UPDATE " . $this->table . " SET status = 'locked' WHERE id = :id";
-            $lockStmt = $this->conn->prepare($lockQuery);
-            $lockStmt->bindParam(':id', $id);
-            $lockStmt->execute();
+    /**
+     * @param $id
+     * @return int
+     */
+    public function updateLastLoginTime($id) {
+        return $this->db->update($this->table, ['lastlogintime' => date('Y-m-d H:i:s')], ['id' => $id]);
+    }
+
+    /**
+     * Find a single user by their ID.
+     * @param int $id
+     * @return array|false
+     */
+    public function findById($id) {
+        return $this->db->select($this->table, [
+            'where' => ['id' => $id],
+            'single' => true
+        ]);
+    }
+
+    /**
+     * Get user profile and ACL data.
+     * @param int $accountId
+     * @param int $customerId
+     * @param string $userType
+     * @return array|false
+     */
+    public function getAccountDetailsAndAcl($accountId, $customerId, $userType) {
+        $userData = $this->db->select($this->table, [
+            'columns' => 'id, Username, DisplayName, Email, MobileNumber, CustomerId, category, status, EnableTwoWayAuth, force_password_change, LastLoginTime',
+            'where' => [
+                'CustomerId' => $customerId,
+                'category' => $userType,
+                'id' => $accountId
+            ],
+            'single' => true
+        ]);
+
+        if (!$userData) {
+            return false; // User not found or criteria mismatch
+        }
+
+        $aclWhere = ['ap.account_id' => $accountId];
+
+        $aclData = $this->db->select('acl_permissions ap', [
+            'columns' => 'am.module_key, ap.permission_level',
+            'joins' => [
+                ['type' => 'INNER JOIN', 'table' => 'acl_modules am', 'on' => 'ap.module_id = am.id']
+            ],
+            'where' => $aclWhere
+        ]);
+
+        $formattedAcl = [];
+        foreach ($aclData as $aclItem) {
+            $formattedAcl[$aclItem['module_key']] = $aclItem['permission_level'];
+        }
+        $userData['acl'] = $formattedAcl;
+        
+        return [
+            'account_details' => $userData,
+        ];
+    }
+
+    private function findByUsernameOrEmail($identifier) {
+        if (filter_var($identifier, FILTER_VALIDATE_EMAIL)) {
+            return $this->db->select($this->table, [
+                'where' => ['Email' => $identifier],
+                'single' => true
+            ]);
+        } else {
+            return $this->findByUsername($identifier);
         }
     }
 
+    public function initiatePasswordReset($identifier) {
+        $account = $this->findByUsernameOrEmail($identifier);
+
+        if (!$account) {
+            return ['success' => false, 'message' => 'User with that username or email not found.'];
+        }
+
+        $generatedPassword = bin2hex(random_bytes(4));
+
+        $updateData = [
+            'Password' => hash('sha512', $generatedPassword),
+            'force_password_change' => 1
+        ];
+
+        $updated = $this->db->update($this->table, $updateData, ['id' => $account['id']]);
+
+        if ($updated) {
+            return [
+                'success' => true,
+                'generatedPassword' => $generatedPassword,
+                'email' => $account['Email'],
+                'displayName' => $account['DisplayName']
+            ];
+        } else {
+            return ['success' => false, 'message' => 'Failed to update password.'];
+        }
+    }
 }

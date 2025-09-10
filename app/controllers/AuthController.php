@@ -2,23 +2,22 @@
 use Firebase\JWT\JWT;
 
 class AuthController {
-    private $db;
     private $userModel;
     private $otpModel;
     private $passwordHistoryModel;
     private $auditLogModel;
 
     public function __construct() {
-        $database = new Database();
-        $this->db = $database->connect();
-        $this->userModel = new User($this->db);
-        $this->otpModel = new Otp($this->db);
-        $this->passwordHistoryModel = new PasswordHistory($this->db);
-        $this->auditLogModel = new AuditLog($this->db);
+        $this->userModel = new User();
+        $this->otpModel = new Otp();
+        $this->passwordHistoryModel = new PasswordHistory();
+        $this->auditLogModel = new AuditLog();
     }
     
     private function sendResponse($statusCode, $data) {
-        http_response_code($statusCode);
+        // Per user request, always send 200 OK and handle errors in the response body.
+        header('Content-Type: application/json');
+        http_response_code(200);
         echo json_encode($data);
         exit();
     }
@@ -27,6 +26,7 @@ class AuthController {
      * The single, unified endpoint to handle the entire authentication flow.
      */
     public function authenticate() {
+        
         $data = json_decode(file_get_contents("php://input"));
 
         if (empty($data->action) || empty($data->username)) {
@@ -61,7 +61,16 @@ class AuthController {
         if ($account && hash('sha512', $data->password) === $account['Password']) {
             $loginStatus = 'Success';
         }
-        $logData = [ /* ... your existing logData array ... */ ];
+        $logData = [
+            'AccountName' => $account['DisplayName'] ?? 'N/A',
+            'IpAddress'   => $this->getIpAddress(),
+            'Action'      => 'Login',
+            'Description' => $loginStatus === 'Success' ? 'User successfully logged in.' : 'Failed login attempt.',
+            'CustomerId'  => $account['CustomerId'] ?? null,
+            'AccountId'   => $account['id'] ?? null,
+            'AccountType' => $account['category'] ?? 'N/A',
+            'SessionID'   => session_id() // Note: This might be empty in a stateless API
+        ];
         $this->auditLogModel->logLoginHistory($logData);
 
         // --- Improved Authentication Logic ---
@@ -85,8 +94,6 @@ class AuthController {
         }
     }
 
-
-
     private function handleOtpVerification($data) {
         if (empty($data->otp)) {
             $this->sendResponse(400, ['message' => 'OTP is required for verification.']);
@@ -102,7 +109,7 @@ class AuthController {
         }
     }
 
-        private function handlePasswordChange($data) {
+    private function handlePasswordChange($data) {
         // 1. Validate input
         if (empty($data->current_password) || empty($data->new_password)) {
             $this->sendResponse(400, ['message' => 'Current password and new password are required.']);
@@ -112,7 +119,7 @@ class AuthController {
         
         // 2. Verify the user's CURRENT password
         if (hash('sha512', $data->current_password) !== $account['Password']) {
-            $this->logActivity('Password Change Failed', 'Incorrect current password provided.', $account);
+            $this->logDbActivity('Password Change Failed', 'Incorrect current password provided.', $account);
             $this->sendResponse(401, ['message' => 'Your current password is incorrect.']);
         }
 
@@ -138,7 +145,6 @@ class AuthController {
             $this->sendResponse(500, ['message' => 'Failed to update password.']);
         }
     }
-
     
     // --- Helper Methods ---
     
@@ -165,6 +171,7 @@ class AuthController {
     }
     
     private function issueJwtAndRespond($account) {
+        $this->userModel->updateLastLoginTime($account['id']);
         $secret_key = $_ENV['JWT_SECRET_KEY'];
         $payload = [
             'iat' => time(),
@@ -172,7 +179,9 @@ class AuthController {
             'data' => [
                 'accountId' => $account['id'],
                 'username' => $account['Username'],
-                'displayName' => $account['DisplayName']
+                'displayName' => $account['DisplayName'],
+                'userType' => $account['category'],
+                'customerId' => $account['CustomerId']
             ]
         ];
         $jwt = JWT::encode($payload, $secret_key, 'HS256');
@@ -183,30 +192,32 @@ class AuthController {
         ]);
     }
     
-    public function getProfile() {
-        // This method remains unchanged
+    public function getAccountDetails() {
         $user_data = AuthMiddleware::getDecodedToken();
-        $this->sendResponse(200, ['message' => 'Access to protected data successful!', 'session_data' => $user_data->data]);
+        if (!is_object($user_data) || !isset($user_data->data)) {
+            $this->sendResponse(401, ['message' => 'Authentication data missing or malformed.']);
+        }
+
+        $accountId = $user_data->data->accountId;
+        $customerId = $user_data->data->customerId; // Assuming CustomerId is in the token
+        $userType = $user_data->data->userType;     // Assuming userType is in the token
+
+        $accountDetailsAndAcl = $this->userModel->getAccountDetailsAndAcl($accountId, $customerId, $userType);
+
+        if ($accountDetailsAndAcl) {
+            $this->sendResponse(200, [
+                'message' => 'Account details and ACL data retrieved successfully!',
+                'data' => $accountDetailsAndAcl['account_details']
+            ]);
+        } else {
+            $this->sendResponse(404, ['message' => 'User account details or ACL data not found.']);
+        }
     }
 
     private function getIpAddress() {
         return $_SERVER['REMOTE_ADDR'] ?? 'UNKNOWN';
     }
 
-    private function logActivity(string $action, string $description, array $account) {
-        $logData = [
-            'AccountName' => $account['DisplayName'],
-            'IpAddress'   => $this->getIpAddress(),
-            'Action'      => $action,
-            'Description' => $description,
-            'CustomerId'  => $account['CustomerId'],
-            'AccountId'   => $account['id'],
-            'AccountType' => $account['category'] ?? 'N/A',
-            'SessionID'   => session_id() // Note: This might be empty in a stateless API
-        ];
-        $this->auditLogModel->logLoginHistory($logData);
-    }
-    
     private function logDbActivity(string $action, string $description, array $account) {
         $logData = [
             'AccountName' => $account['DisplayName'],
@@ -220,20 +231,59 @@ class AuthController {
         $this->auditLogModel->logDbChange($logData);
     }
 
-        public function logout() {
+    public function logout() {
         // Since this route is protected by middleware, we can access the token data
         $user_data = AuthMiddleware::getDecodedToken();
-
+        
         if ($user_data) {
             // Find the account to get all details for the log
             $account = $this->userModel->findByUsername($user_data->data->username);
             if ($account) {
                 // Log the successful logout event
-                $this->logActivity('Logout', 'User successfully logged out.', $account);
+                $this->auditLogModel->logLogoutHistory([
+                    'AccountName' => $account['DisplayName'],
+                    'IpAddress'   => $this->getIpAddress(),
+                    'Action'      => 'Logout',
+                    'Description' => 'User successfully logged out.',
+                    'CustomerId'  => $account['CustomerId'],
+                    'AccountId'   => $account['id'],
+                    'AccountType' => $account['category'] ?? 'N/A',
+                    'SessionID'   => session_id() // Note: This might be empty in a stateless API
+                ]);
             }
         }
         
         $this->sendResponse(200, ['message' => 'You have been successfully logged out.']);
     }
 
+    public function resetPassword() {
+        $data = json_decode(file_get_contents("php://input"), true);
+
+        $identifier = $data['username'] ?? $data['email'] ?? null;
+
+        if (empty($identifier)) {
+            $this->sendResponse(200, ["status" => "error", "message" => "A username or email is required."]);
+            return;
+        }
+
+        $result = $this->userModel->initiatePasswordReset($identifier);
+
+        if ($result['success']) {
+            // Send the password reset email
+            $email_to = $result['email'];
+            $subject = 'Your Password Has Been Reset';
+            $body = "<h1>Password Reset</h1>"
+                    . "<p>Hello, {$result['displayName']}.</p>"
+                    . "<p>Your password has been reset.</p>"
+                    . "<p>Your new temporary password is: <b>{$result['generatedPassword']}</b></p>"
+                    . "<p>You will be required to change this password upon your next login.</p>";
+            
+            // Use the global Mailer class
+            Mailer::send($email_to, $subject, $body);
+
+            $this->sendResponse(200, ["status" => "success", "message" => "Password has been reset successfully and an email has been sent to the user."]);
+        } else {
+            $this->sendResponse(200, ["status" => "error", "message" => $result['message']]);
+        }
+    }
 }

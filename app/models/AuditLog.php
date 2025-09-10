@@ -1,55 +1,57 @@
 <?php
-class AuditLog {
-    private $conn;
 
-    public function __construct($db) {
-        $this->conn = $db;
+class AuditLog {
+    private $db;
+
+    public function __construct() {
+        $this->db = new Database();
     }
 
     /**
      * Creates a new entry in the adm_loginhistory table.
      * @param array $logData Data for the log entry.
+     * @return bool
      */
     public function logLoginHistory(array $logData) {
-        $query = "INSERT INTO adm_loginhistory 
-                  (AccountName, IpAddress, Action, Description, CustomerId, AccountId, AccountType, SessionID, LoginDate) 
-                  VALUES 
-                  (:AccountName, :IpAddress, :Action, :Description, :CustomerId, :AccountId, :AccountType, :SessionID, NOW())";
-        
-        $stmt = $this->conn->prepare($query);
-
-        // This safeguard ensures that even if a key is missing from $logData, a default is used.
-        $stmt->execute([
-            ':AccountName' => $logData['AccountName'] ?? 'N/A',
-            ':IpAddress'   => $logData['IpAddress'] ?? 'UNKNOWN',
-            ':Action'      => $logData['Action'] ?? 'Undefined Action',
-            ':Description' => $logData['Description'] ?? '',
-            ':CustomerId'  => $logData['CustomerId'] ?? null,
-            ':AccountId'   => $logData['AccountId'] ?? null,
-            ':AccountType' => $logData['AccountType'] ?? 'N/A',
-            ':SessionID'   => $logData['SessionID'] ?? ''
-        ]);
+        $dataToLog = [
+            'AccountName' => $logData['AccountName'] ?? 'N/A',
+            'IpAddress'   => $logData['IpAddress'] ?? 'UNKNOWN',
+            'Action'      => $logData['Action'] ?? 'Undefined Action',
+            'Description' => $logData['Description'] ?? '',
+            'CustomerId'  => $logData['CustomerId'] ?? null,
+            'AccountId'   => $logData['AccountId'] ?? null,
+            'AccountType' => $logData['AccountType'] ?? 'N/A',
+            'SessionID'   => $logData['SessionID'] ?? '',
+            'LoginDate'   => date('Y-m-d H:i:s')
+        ];
+        return $this->db->insert('adm_loginhistory', $dataToLog);
     }
-    
+
     /**
      * Creates a new entry in the adm_dbchangehistory table.
      * @param array $logData Data for the log entry.
+     * @return bool
      */
     public function logDbChange(array $logData) {
-        $query = "INSERT INTO adm_dbchangehistory 
-                  (ChangeDate, AccountName, IpAddress, Action, Description, CustomerId, AccountId, AccountType) 
-                  VALUES 
-                  (NOW(), :AccountName, :IpAddress, :Action, :Description, :CustomerId, :AccountId, :AccountType)";
-        
-        $stmt = $this->conn->prepare($query);
-        $stmt->execute([
-            ':AccountName' => $logData['AccountName'],
-            ':IpAddress'   => $logData['IpAddress'],
-            ':Action'      => $logData['Action'],
-            ':Description' => $logData['Description'],
-            ':CustomerId'  => $logData['CustomerId'],
-            ':AccountId'   => $logData['AccountId'],
-            ':AccountType' => $logData['AccountType']
-        ]);
+        $dataToLog = [
+            'ChangeDate'  => date('Y-m-d H:i:s'),
+            'AccountName' => $logData['AccountName'],
+            'IpAddress'   => $logData['IpAddress'],
+            'Action'      => $logData['Action'],
+            'Description' => $logData['Description'],
+            'CustomerId'  => $logData['CustomerId'],
+            'AccountId'   => $logData['AccountId'],
+            'AccountType' => $logData['AccountType']
+        ];
+        return $this->db->insert('adm_dbchangehistory', $dataToLog);
+    }
+
+    /**
+     * Logs a logout event. This is an alias for logLoginHistory.
+     * @param array $logData Data for the log entry.
+     * @return bool
+     */
+    public function logLogoutHistory(array $logData) {
+        return $this->logLoginHistory($logData);
     }
 }

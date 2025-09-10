@@ -55,21 +55,36 @@ $router->get('/db_test', function() {
 
 
 
-// Group for protected routes
-$router->before('GET|POST|OPTIONS|DELETE', '/api/.*', function() {
-    AuthMiddleware::protect();
+// API Version 1 Group
+$router->mount('/v1', function () use ($router) {
+
+    // Public routes (no authentication required for these within v1)
+    $router->post('/auth', 'AuthController@authenticate');
+    $router->options('/auth', function() {
+        http_response_code(200);
+    });
+
+    // Protected routes
+    $router->before('GET|POST|PUT|DELETE', 'logout|account.*|force-password-change|customers.*|admins.*', function() {
+        AuthMiddleware::protect();
+    });
+
+    // Generic OPTIONS handler for all protected routes
+    $router->options('/(.*)', function() {
+        http_response_code(200);
+    });
+
+    $router->post('/logout', 'AuthController@logout');
+    $router->get('/account/details', 'AuthController@getAccountDetails'); // Renamed from /profile
+    $router->post('/force-password-change', 'AuthController@forceChangePassword');
+
+    // Customer routes
+    $router->get('/customers', 'CustomerController@getAll');
+    $router->get('/customers/{id}', 'CustomerController@getById');
+    $router->post('/customers', 'CustomerController@create');
+    $router->put('/customers/{id}', 'CustomerController@update');
+    $router->delete('/customers/{id}', 'CustomerController@delete');
+    $router->post('/customers/acl', 'CustomerController@updatePermissions');
+
 });
-
-$router->options('/auth', function() {
-    // The CORS headers are already set in index.php, but we can ensure a 200 status code
-    http_response_code(200);
-});
-
-// Define routes and map them to controller methods
-$router->post('/auth', 'AuthController@authenticate');
-$router->post('/api/logout', 'AuthController@logout');
-$router->get('/api/profile', 'AuthController@getProfile');
-
-// Route for handling the forced password change
-$router->post('/force-password-change', 'AuthController@forceChangePassword');
 
