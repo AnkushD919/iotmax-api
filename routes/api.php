@@ -118,14 +118,14 @@ $router->set404(function() {
 });
 
 // Global error handler
-// set_exception_handler(function($exception) {
-//     header('Content-Type: application/json');
-//     http_response_code(500); // Internal Server Error
-//     error_log($exception->getMessage() . ' in ' . $exception->getFile() . ' on line ' . $exception->getLine());
-//     echo json_encode([
-//         'error' => [
-//             'message' => 'An internal server error occurred.',
-//             // 'detail' => $exception->getMessage(), // Uncomment for development debugging
-//         ]
-//     ]);
-// });
+set_exception_handler(function($exception) {
+    header('Content-Type: application/json');
+    http_response_code(500); // Internal Server Error
+    error_log($exception->getMessage() . ' in ' . $exception->getFile() . ' on line ' . $exception->getLine());
+    echo json_encode([
+        'error' => [
+            'message' => 'An internal server error occurred.',
+            // 'detail' => $exception->getMessage(), // Uncomment for development debugging
+        ]
+    ]);
+});
