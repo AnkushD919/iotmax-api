@@ -2,9 +2,11 @@
 
 class AclController {
     private $aclModel;
+    private Database $db;
 
-    public function __construct() {
-        $this->aclModel = new Acl();
+    public function __construct(Database $db) {
+        $this->db = $db;
+        $this->aclModel = new Acl($this->db);
     }
 
     private function sendResponse($data) {

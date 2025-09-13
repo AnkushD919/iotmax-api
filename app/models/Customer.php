@@ -1,11 +1,18 @@
 <?php
 
 class Customer {
-    private $db;
+    private Database $db;
     private $table = 'adm_customer';
 
-    public function __construct() {
-        $this->db = new Database();
+    public function __construct(Database $db) {
+        $this->db = $db;
+    }
+
+    private function logMessage(string $message): void
+    {
+        $timestamp = date('Y-m-d H:i:s');
+        $logEntry = "[{$timestamp}] " . $message . PHP_EOL;
+        file_put_contents('C:/Users/ankus/code/iotmax-api/iotmax-api.log', $logEntry, FILE_APPEND);
     }
 
     /**
@@ -15,6 +22,9 @@ class Customer {
      * @return array An array containing the data, total records, and filtered records count.
      */
     public function getCustomersPaginated($params = []) {
+        $this->logMessage("--- Starting getCustomersPaginated ---");
+        $this->logMessage("Params: " . json_encode($params));
+
         $limit = $params['limit'] ?? 10;
         $offset = $params['offset'] ?? 0;
         $sort_by = $params['sort_by'] ?? 'c.CreateDate';
@@ -26,8 +36,11 @@ class Customer {
 
         // Get total records (unfiltered)
         $totalQuery = "SELECT COUNT(c.id) as total " . $baseWhere;
+        $this->logMessage("Total Query: {$totalQuery}");
         $this->db->execute($totalQuery);
-        $totalRecords = $this->db->find()['total'];
+        $totalRow = $this->db->find();
+        $totalRecords = $totalRow ? $totalRow['total'] : 0;
+        $this->logMessage("Total Records: {$totalRecords}");
 
         // Add search conditions for filtering
         $whereClause = $baseWhere;
@@ -45,18 +58,24 @@ class Customer {
 
         // Get filtered records count
         $countQuery = "SELECT COUNT(c.id) as total " . $whereClause;
+        $this->logMessage("Count Query: {$countQuery}");
+        $this->logMessage("Count Params: " . json_encode($queryParams));
         $this->db->execute($countQuery, $queryParams);
-        $filteredRecords = $this->db->find()['total'];
+        $filteredRow = $this->db->find();
+        $filteredRecords = $filteredRow ? $filteredRow['total'] : 0;
+        $this->logMessage("Filtered Records: {$filteredRecords}");
 
         // Get the paginated data
-        $dataQuery = "SELECT c.id, a.id as accountId, c.CustomerName, c.ContactNo, c.Email, c.CreateDate, c.LastUpdated " . $whereClause;
+        $dataQuery = "SELECT c.id, a.id as accountId, c.CustomerName, c.ContactNo, c.Email, c.Timezone, c.CreateDate, c.LastUpdated " . $whereClause;
         $dataQuery .= " ORDER BY {$sort_by} {$sort_order}";
         $dataQuery .= " LIMIT {$offset}, {$limit}";
         
+        $this->logMessage("Data Query: {$dataQuery}");
         $this->db->execute($dataQuery, $queryParams);
         $data = $this->db->findAll();
 
         if (empty($data)) {
+            $this->logMessage("--- Finished getCustomersPaginated (No data found) ---");
             return [
                 'recordsTotal' => $totalRecords,
                 'recordsFiltered' => $filteredRecords,
@@ -66,6 +85,8 @@ class Customer {
 
         // Fetch ACLs for all returned customers in a single query
         $accountIds = array_column($data, 'accountId');
+        $this->logMessage("Fetching ACLs for account IDs: " . json_encode($accountIds));
+
         $aclData = $this->db->select('acl_permissions ap', [
             'columns' => 'ap.account_id, am.module_key, ap.permission_level',
             'joins' => [
@@ -75,6 +96,8 @@ class Customer {
                 'ap.account_id' => ['IN' => $accountIds]
             ]
         ]);
+
+        $this->logMessage("ACL data fetched successfully. Raw data: " . json_encode($aclData));
 
         // Map ACLs to account IDs for easy lookup
         $aclsByAccountId = [];
@@ -88,6 +111,7 @@ class Customer {
         }
         unset($customer);
 
+        $this->logMessage("--- Finished getCustomersPaginated (Successfully retrieved data) ---");
         return [
             'recordsTotal' => $totalRecords,
             'recordsFiltered' => $filteredRecords,
@@ -137,11 +161,11 @@ class Customer {
         try {
             return $this->db->transaction(function($db) use ($data) {
                 // 1. Check if username or email already exists
-                $stmt = $db->execute(
+                $db->execute(
                     "SELECT 1 FROM adm_account WHERE Username = :username OR Email = :email LIMIT 1",
                     ['username' => $data['username'], 'email' => $data['Email']]
                 );
-                if ($stmt->fetch()) {
+                if ($db->find()) {
                     return ['success' => false, 'message' => 'A user with that username or email already exists.'];
                 }
 
@@ -158,7 +182,7 @@ class Customer {
                     'Address' => htmlspecialchars(strip_tags($data['Address'] ?? '')),
                     'Pincode' => htmlspecialchars(strip_tags($data['Pincode'] ?? '')),
                     'Country' => htmlspecialchars(strip_tags($data['Country'] ?? '')),
-                    'Timezone' => htmlspecialchars(strip_tags($data['Timezone'] ?? '')),
+                    'Timezone' => htmlspecialchars(strip_tags($data['timezone'] ?? 'UTC')),
                     'CreateDate' => date('Y-m-d H:i:s'),
                     'LastUpdated' => date('Y-m-d H:i:s')
                 ];
@@ -185,7 +209,7 @@ class Customer {
                 }
 
                 // Return success and the plain-text password for emailing
-                return ['success' => true, 'generatedPassword' => $generatedPassword];
+                return ['success' => true, 'generatedPassword' => $generatedPassword, 'customerId' => $customerId];
             });
         } catch (Exception $e) {
             return ['success' => false, 'message' => $e->getMessage()];
@@ -193,7 +217,6 @@ class Customer {
     }
 
     public function updateCustomer($id, $data) {
-        try {
             return $this->db->transaction(function($db) use ($id, $data) {
                 // 1. Check for duplicate Email or ContactNo, excluding the current customer
                 $checkParams = ['id' => $id];
@@ -212,19 +235,24 @@ class Customer {
                 if (!empty($orClauses)) {
                     $checkClauses[] = '(' . implode(' OR ', $orClauses) . ')';
                     $sql = "SELECT 1 FROM {$this->table} WHERE " . implode(' AND ', $checkClauses) . " LIMIT 1";
-                    $stmt = $db->execute($sql, $checkParams);
-                    if ($stmt->fetch()) {
+                    $db->execute($sql, $checkParams);
+                    if ($db->find()) {
                         return ['success' => false, 'message' => 'The provided email or contact number is already in use by another customer.'];
                     }
                 }
 
                 // 2. Prepare data for adm_customer update
                 $customerData = [];
-                $allowedCustomerFields = ['CustomerName', 'ContactNo', 'Email', 'City', 'State', 'Address', 'Pincode', 'Country', 'Timezone'];
+                $allowedCustomerFields = ['CustomerName', 'ContactNo', 'Email', 'City', 'State', 'Address', 'Pincode', 'Country'];
                 foreach ($allowedCustomerFields as $field) {
                     if (isset($data[$field])) {
                         $customerData[$field] = htmlspecialchars(strip_tags($data[$field]));
                     }
+                }
+
+                // Handle timezone separately to fix the case-sensitivity issue
+                if (isset($data['timezone'])) {
+                    $customerData['Timezone'] = htmlspecialchars(strip_tags($data['timezone']));
                 }
 
                 if (empty($customerData)) {
@@ -253,9 +281,7 @@ class Customer {
 
                 return ['success' => true, 'message' => 'Customer updated successfully.'];
             });
-        } catch (Exception $e) {
-            return ['success' => false, 'message' => $e->getMessage()];
-        }
+        
     }
 
     public function getPrimaryAccountId($customerId) {
@@ -271,10 +297,25 @@ class Customer {
     }
 
     public function deleteCustomer($id) {
-        return $this->db->update($this->table, [
-            'status' => 'inactive',
+        // 1. Mark customer as pending deletion
+        $updateResult = $this->db->update($this->table, [
+            'status' => 'pending_deletion',
             'LastUpdated' => date('Y-m-d H:i:s')
         ], ['id' => $id]);
+
+        if ($updateResult) {
+            // 2. Trigger background script for hard deletion
+            $phpPath = 'php'; // Adjust if PHP executable is not in PATH
+            $scriptPath = escapeshellarg(dirname(__DIR__) . '/cli/delete_customer_data.php');
+            $customerIdArg = escapeshellarg($id);
+            
+            // Run in background: `php /path/to/script.php customer_id > /dev/null 2>&1 &`
+            $command = "{$phpPath} {$scriptPath} {$customerIdArg} > /dev/null 2>&1 &";
+            
+            exec($command);
+            return true;
+        }
+        return false;
     }
 
     public function updateCustomerPermissions($accountId, $permissions) {
@@ -322,14 +363,13 @@ class Customer {
                 // 4. Validate and insert the new permissions
                 $permissionsToInsert = [];
                 foreach ($permissions as $moduleKey => $permissionLevel) {
-                    // Validate the permission level is a valid integer (1-4)
-                    if (!is_int($permissionLevel) || $permissionLevel < 1 || $permissionLevel > 4) {
+                    // Validate the permission level is a valid integer (0-4)
+                    if (!is_int($permissionLevel) || $permissionLevel < 0 || $permissionLevel > 4) {
                         continue; // Skip invalid permission levels
                     }
 
-                    // A permission level of 1 means hidden/no access, so we don't store it.
-                    // Also skip if the module key is still not found (shouldn't happen after re-fetch)
-                    if ($permissionLevel == 1 || !isset($moduleIdMap[$moduleKey])) {
+                    // Skip if the module key from the request is not a valid module.
+                    if (!isset($moduleIdMap[$moduleKey])) {
                         continue;
                     }
 

@@ -16,56 +16,58 @@ spl_autoload_register(function ($class_name) {
     }
 });
 
+// Create a single, shared database connection instance
+try {
+    $database = Database::fromEnv();
+} catch (PDOException $e) {
+    // If database connection fails, stop everything and return a clear error.
+    header('Content-Type: application/json');
+    http_response_code(503); // Service Unavailable
+    echo json_encode([
+        'status' => 'error',
+        'message' => 'Database connection failed. Please check configuration.',
+        'error' => $e->getMessage()
+    ]);
+    exit;
+}
+
+
 $router->get('/', function() {
     echo json_encode(["message" => "Hello from the IoTMax API!"]);
 });
 
-$router->get('/db_test', function() {
+$router->get('/db_test', function() use ($database) {
     try {
-        // Attempt to create a new Database connection
-        $database = new Database();
-        $conn = $database->connect();
-        
-        // Check if the connection object is not null
-        if ($conn) {
-            // You can optionally query the server version to be 100% sure
-            $server_info = $conn->getAttribute(PDO::ATTR_SERVER_VERSION);
-            http_response_code(200);
-            echo json_encode([
-                'status' => 'success', 
-                'message' => 'Database connection successful.',
-                'db_server_version' => $server_info
-            ]);
-        } else {
-            // This case handles if connect() returns null without an exception
-            http_response_code(500);
-            echo json_encode(['status' => 'error', 'message' => 'Failed to establish a database connection.']);
-        }
-
+        $conn = $database->getPdo();
+        $server_info = $conn->getAttribute(PDO::ATTR_SERVER_VERSION);
+        http_response_code(200);
+        echo json_encode([
+            'status' => 'success',
+            'message' => 'Database connection successful.',
+            'db_server_version' => $server_info
+        ]);
     } catch (PDOException $e) {
-        // Catch specific database connection errors
         http_response_code(500);
-        echo json_encode(['status' => 'error', 'message' => 'Database Connection Failed: ' . $e->getMessage()]);
-    } catch (Exception $e) {
-        // Catch any other general errors (e.g., if the .env file is missing)
-        http_response_code(500);
-        echo json_encode(['status' => 'error', 'message' => 'An unexpected error occurred: ' . $e->getMessage()]);
+        echo json_encode(['status' => 'error', 'message' => 'Database query failed: ' . $e->getMessage()]);
     }
 });
 
 
 
 // API Version 1 Group
-$router->mount('/v1', function () use ($router) {
+$router->mount('/v1', function () use ($router, $database) {
 
     // Public routes (no authentication required for these within v1)
-    $router->post('/auth', 'AuthController@authenticate');
+    $router->post('/auth', function() use ($database) {
+        (new AuthController($database))->authenticate();
+    });
+   
     $router->options('/auth', function() {
         http_response_code(200);
     });
 
     // Protected routes
-    $router->before('GET|POST|PUT|DELETE', 'logout|account.*|force-password-change|customers.*|admins.*', function() {
+    $router->before('GET|POST|PUT|DELETE', '/v1/logout|/v1/account.*|/v1/force-password-change|/v1/customers.*|/v1/acl.*', function() {
         AuthMiddleware::protect();
     });
 
@@ -74,17 +76,56 @@ $router->mount('/v1', function () use ($router) {
         http_response_code(200);
     });
 
-    $router->post('/logout', 'AuthController@logout');
-    $router->get('/account/details', 'AuthController@getAccountDetails'); // Renamed from /profile
-    $router->post('/force-password-change', 'AuthController@forceChangePassword');
+    $router->post('/logout', function() use ($database) {
+        (new AuthController($database))->logout();
+    });
+    $router->get('/account/details', function() use ($database) {
+        (new AuthController($database))->getAccountDetails();
+    });
+    $router->post('/force-password-change', function() use ($database) {
+        (new AuthController($database))->forceChangePassword();
+    });
 
     // Customer routes
-    $router->get('/customers', 'CustomerController@getAll');
-    $router->get('/customers/{id}', 'CustomerController@getById');
-    $router->post('/customers', 'CustomerController@create');
-    $router->put('/customers/{id}', 'CustomerController@update');
-    $router->delete('/customers/{id}', 'CustomerController@delete');
-    $router->post('/customers/acl', 'CustomerController@updatePermissions');
+    $router->get('/customers', function() use ($database) {
+        (new CustomerController($database))->getAll();
+    });
+    $router->get('/customers/{id}', function($id) use ($database) {
+        (new CustomerController($database))->getById($id);
+    });
+    $router->post('/customers', function() use ($database) {
+        (new CustomerController($database))->create();
+    });
+    $router->put('/customers/{id}', function($id) use ($database) {
+        (new CustomerController($database))->update($id);
+    });
+    $router->delete('/customers/{id}', function($id) use ($database) {
+        (new CustomerController($database))->delete($id);
+    });
+    $router->post('/customers/{id}/permissions', function($id) use ($database) {
+        (new CustomerController($database))->updatePermissions($id);
+    });
 
 });
 
+
+
+// Custom 404 Handler
+$router->set404(function() {
+    header('HTTP/1.1 404 Not Found');
+    header('Content-Type: application/json');
+    echo json_encode(['message' => 'The requested resource was not found.']);
+});
+
+// Global error handler
+// set_exception_handler(function($exception) {
+//     header('Content-Type: application/json');
+//     http_response_code(500); // Internal Server Error
+//     error_log($exception->getMessage() . ' in ' . $exception->getFile() . ' on line ' . $exception->getLine());
+//     echo json_encode([
+//         'error' => [
+//             'message' => 'An internal server error occurred.',
+//             // 'detail' => $exception->getMessage(), // Uncomment for development debugging
+//         ]
+//     ]);
+// });

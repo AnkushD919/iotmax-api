@@ -1,10 +1,10 @@
 <?php
 class User {
-    private $db;
+    private Database $db;
     private $table = 'adm_account';
 
-    public function __construct() {
-        $this->db = new Database();
+    public function __construct(Database $db) {
+        $this->db = $db;
     }
 
     /**

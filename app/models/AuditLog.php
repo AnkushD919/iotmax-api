@@ -1,10 +1,11 @@
 <?php
 
 class AuditLog {
-    private $db;
+    
+    private Database $db;
 
-    public function __construct() {
-        $this->db = new Database();
+    public function __construct(Database $db) {
+        $this->db = $db;
     }
 
     /**

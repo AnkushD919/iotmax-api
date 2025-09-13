@@ -1,10 +1,10 @@
 <?php
 class Otp {
-    private $db;
-    private $table = 'two_factor_authentication_details';
+    private Database $db;
+    private $table = 'adm_otp';
 
-    public function __construct() {
-        $this->db = new Database();
+    public function __construct(Database $db) {
+        $this->db = $db;
     }
 
     /**

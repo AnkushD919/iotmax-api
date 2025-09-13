@@ -1,10 +1,19 @@
 <?php
 
 class Acl {
-    private $db;
+    
+    private Database $db;
 
-    public function __construct() {
-        $this->db = new Database();
+    public function __construct(Database $db) {
+        $this->db = $db;
+    }
+
+    public function getAllModuleKeys(): array
+    {
+        $modules = $this->db->select('acl_modules', [
+            'columns' => 'module_key'
+        ]);
+        return $modules ? array_column($modules, 'module_key') : [];
     }
 
     public function updatePermissionsForAccount($accountId, $permissions) {

@@ -1,10 +1,10 @@
 <?php
 class PasswordHistory {
-    private $db;
+    private Database $db;
     private $table = 'adm_password_history';
 
-    public function __construct() {
-        $this->db = new Database();
+    public function __construct(Database $db) {
+        $this->db = $db;
     }
 
     /**

@@ -6,12 +6,14 @@ class AuthController {
     private $otpModel;
     private $passwordHistoryModel;
     private $auditLogModel;
+    private Database $db;
 
-    public function __construct() {
-        $this->userModel = new User();
-        $this->otpModel = new Otp();
-        $this->passwordHistoryModel = new PasswordHistory();
-        $this->auditLogModel = new AuditLog();
+    public function __construct(Database $db) {
+        $this->db = $db;
+        $this->userModel = new User($this->db);
+        $this->otpModel = new Otp($this->db);
+        $this->passwordHistoryModel = new PasswordHistory($this->db);
+        $this->auditLogModel = new AuditLog($this->db);
     }
     
     private function sendResponse($statusCode, $data) {

@@ -2,9 +2,35 @@
 
 class CustomerController {
     private $customer;
+    private $aclModel;
+    private $auditLogModel;
+    private Database $db;
 
-    public function __construct() {
-        $this->customer = new Customer();
+    public function __construct(Database $db) {
+        $this->db = $db;
+        $this->customer = new Customer($this->db);
+        $this->aclModel = new Acl($this->db);
+        $this->auditLogModel = new AuditLog($this->db);
+    }
+
+    private function getIpAddress(): string {
+        return $_SERVER['REMOTE_ADDR'] ?? 'UNKNOWN';
+    }
+
+    private function logChange(string $action, string $description, ?int $customerId = null): void {
+        $token = AuthMiddleware::getDecodedToken();
+        if (!$token || !isset($token->data->accountId)) return; // Don't log if token or accountId is not available
+
+        $logData = [
+            'AccountName' => $token->data->displayName ?? 'N/A',
+            'IpAddress'   => $this->getIpAddress(),
+            'Action'      => $action,
+            'Description' => $description,
+            'CustomerId'  => $customerId,
+            'AccountId'   => $token->data->accountId,
+            'AccountType' => $token->data->userType ?? 'N/A'
+        ];
+        $this->auditLogModel->logDbChange($logData);
     }
 
     private function sendResponse($statusCode, $data) {
@@ -75,6 +101,13 @@ class CustomerController {
     }
 
     public function create() {
+        // --- Authorization Check: Only SuperAdmin can create customers ---
+        $token = AuthMiddleware::getDecodedToken();
+        if (!isset($token->data->userType) || $token->data->userType !== 'SuperAdmin') {
+            $this->sendResponse(403, ["status" => "error", "message" => "You do not have permission to create a new customer."]);
+            return;
+        }
+
         $data = json_decode(file_get_contents("php://input"), true);
         $errors = [];
 
@@ -88,6 +121,13 @@ class CustomerController {
 
         if (!empty($data['Email']) && !filter_var($data['Email'], FILTER_VALIDATE_EMAIL)) {
             $errors['Email'] = 'The Email field must be a valid email address.';
+        }
+
+        // --- Timezone Validation ---
+        if (empty($data['timezone'])) {
+            $errors['timezone'] = 'The timezone field is required.';
+        } elseif (!in_array($data['timezone'], DateTimeZone::listIdentifiers())) {
+            $errors['timezone'] = 'The provided timezone is not a valid identifier.';
         }
         // --- End Validation Logic ---
 
@@ -108,6 +148,7 @@ class CustomerController {
             
             Mailer::send($data['Email'], 'Your New Account at IoTMax', $email_body);
 
+            $this->logChange('Customer Created', "New customer '{$data['CustomerName']}' (ID: {$result['customerId']}) created with username '{$data['username']}'.", $result['customerId']);
             $this->sendResponse(200, ["status" => "success", "message" => "Customer and account created successfully. A temporary password has been sent to their email."]);
         } else {
             $this->sendResponse(200, ["status" => "error", "message" => $result['message']]);
@@ -128,6 +169,11 @@ class CustomerController {
         if (isset($data['Email']) && !filter_var($data['Email'], FILTER_VALIDATE_EMAIL)) {
             $errors['Email'] = 'The Email field must be a valid email address.';
         }
+
+        // --- Timezone Validation ---
+        if (!empty($data['timezone']) && !in_array($data['timezone'], DateTimeZone::listIdentifiers())) {
+            $errors['timezone'] = 'The provided timezone is not a valid identifier.';
+        }
         // --- End Validation Logic ---
 
         if (!empty($errors)) {
@@ -135,9 +181,35 @@ class CustomerController {
             return;
         }
 
+        // Fetch the customer's current data before the update for logging purposes
+        $oldCustomerData = $this->customer->getCustomerById($id);
+
         $result = $this->customer->updateCustomer($id, $data);
 
         if ($result['success']) {
+            $changes = [];
+            if ($oldCustomerData) {
+                foreach ($data as $key => $value) {
+                    // Map input key to database column name if different
+                    $dbKey = $key;
+                    if ($key === 'timezone') {
+                        $dbKey = 'Timezone';
+                    }
+                    // Check if the key exists in old data and if the value has changed
+                    if (isset($oldCustomerData[$dbKey]) && $oldCustomerData[$dbKey] !== $value) {
+                        $changes[] = "{$key} from '{$oldCustomerData[$dbKey]}' to '{$value}'";
+                    }
+                }
+            }
+
+            $description = "Customer ID: {$id}";
+            if (!empty($changes)) {
+                $description .= ", changed: " . implode(", ", $changes);
+            } else {
+                $description .= ", no significant changes detected.";
+            }
+
+            $this->logChange('Customer Updated', $description, $id);
             $this->sendResponse(200, ["status" => "success", "message" => $result['message']]);
         } else {
             $this->sendResponse(200, ["status" => "error", "message" => $result['message']]);
@@ -145,22 +217,39 @@ class CustomerController {
     }
 
     public function delete($id) {
+        // Fetch customer name before deletion for logging
+        $customer = $this->customer->getCustomerById($id);
+        $customerName = $customer['CustomerName'] ?? 'Unknown';
+
         if ($this->customer->deleteCustomer($id)) {
-            $this->sendResponse(200, ["status" => "success", "message" => "Customer deleted successfully."]);
+            $this->logChange('Customer Marked for Deletion', "Customer '{$customerName}' (ID: {$id}) has been marked for background deletion.", $id);
+            $this->sendResponse(200, ["status" => "success", "message" => "Customer marked for deletion. Related data will be removed shortly."]);
         } else {
-            $this->sendResponse(200, ["status" => "error", "message" => "Failed to delete customer."]);
+            $this->sendResponse(200, ["status" => "error", "message" => "Failed to mark customer for deletion."]);
         }
     }
 
-    public function updatePermissions() {
+    public function updatePermissions($id) {
         $data = json_decode(file_get_contents("php://input"), true);
         $errors = [];
 
-        if (empty($data['customer_id'])) {
-            $errors['customer_id'] = 'The customer_id field is required.';
-        }
         if (!isset($data['permissions']) || !is_array($data['permissions'])) {
             $errors['permissions'] = 'The permissions field must be a valid object of module-key/permission-level pairs.';
+        } else {
+            // Check if all mandatory module permissions are present, excluding special ones.
+            $allModuleKeys = $this->aclModel->getAllModuleKeys();
+            $submittedKeys = array_keys($data['permissions']);
+            
+            // Exclude 'ncustomer' from the mandatory check
+            $mandatoryModuleKeys = array_filter($allModuleKeys, function($key) {
+                return $key !== 'ncustomer';
+            });
+
+            $missingKeys = array_diff($mandatoryModuleKeys, $submittedKeys);
+
+            if (!empty($missingKeys)) {
+                $errors['permissions'] = 'The following module permissions are mandatory and were not provided: ' . implode(', ', $missingKeys);
+            }
         }
 
         if (!empty($errors)) {
@@ -168,8 +257,8 @@ class CustomerController {
             return;
         }
 
-        // Get the account_id from the provided customer_id
-        $accountId = $this->customer->getPrimaryAccountId($data['customer_id']);
+        // Get the account_id from the provided customer_id from the URL
+        $accountId = $this->customer->getPrimaryAccountId($id);
 
         if (!$accountId) {
             $this->sendResponse(200, ["status" => "error", "message" => "No primary account found for the given customer_id."]);
