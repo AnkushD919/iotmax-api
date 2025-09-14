@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../helpers/TimeZoneHelper.php';
 
 class Account {
     private Database $db;
@@ -23,6 +24,7 @@ class Account {
         $search_query = $params['search_query'] ?? '';
         $userType = $params['userType'] ?? null;
         $customerId = $params['customerId'] ?? null;
+        $timezone = $params['timezone'] ?? 'UTC';
 
         $baseWhere = "FROM {$this->table} WHERE category NOT IN ('SuperAdmin', 'Customer') AND status != 'deleted'";
 
@@ -68,6 +70,11 @@ class Account {
             ];
         }
 
+        foreach ($data as &$row) {
+            $row['CreateDate'] = TimeZoneHelper::convertToTimezone($row['CreateDate'], $timezone);
+            $row['LastUpdated'] = TimeZoneHelper::convertToTimezone($row['LastUpdated'], $timezone);
+        }
+
         $accountIds = array_column($data, 'id');
         $aclData = $this->db->select('acl_permissions ap', [
             'columns' => 'ap.account_id, am.module_key, ap.permission_level',
@@ -96,7 +103,7 @@ class Account {
         ];
     }
 
-    public function getAccountById($id) {
+    public function getAccountById($id, $timezone = 'UTC') {
         $accountData = $this->db->select($this->table, [
             'where' => ['id' => $id],
             'single' => true
@@ -105,6 +112,9 @@ class Account {
         if (!$accountData) {
             return false;
         }
+
+        $accountData['CreateDate'] = TimeZoneHelper::convertToTimezone($accountData['CreateDate'], $timezone);
+        $accountData['LastUpdated'] = TimeZoneHelper::convertToTimezone($accountData['LastUpdated'], $timezone);
 
         $aclData = $this->db->select('acl_permissions ap', [
             'columns' => 'am.module_key, ap.permission_level',

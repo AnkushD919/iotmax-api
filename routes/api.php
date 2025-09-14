@@ -5,7 +5,8 @@ spl_autoload_register(function ($class_name) {
         __DIR__ . '/../app/controllers/',
         __DIR__ . '/../app/models/',
         __DIR__ . '/../config/',
-        __DIR__ . '/../middleware/'
+        __DIR__ . '/../middleware/',
+        __DIR__ . '/../helpers/'
     ];
     foreach ($paths as $path) {
         $file = $path . $class_name . '.php';
@@ -129,6 +130,11 @@ $router->mount('/v1', function () use ($router, $database) {
     // Audit Log routes
     $router->get('/audit-logs', function() use ($database) {
         (new AuditLogController($database))->getAll();
+    });
+
+    // Device routes
+    $router->get('/device/modem-status', function() use ($database) {
+        (new DeviceController($database))->getModemStatus();
     });
 
 });

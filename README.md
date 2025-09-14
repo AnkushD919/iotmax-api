@@ -64,7 +64,99 @@ two_factor_authentication_details (or equivalent for OTP)
 
 Installation
 
-Clone repo to: C:\Users\ankus\code\iotmax-api
+IoTMax API
+
+A stateless PHP MVC API that powers authentication and data services for the IoTMax UI. It implements unified auth flows, password history checks, account lockouts, full audit logging, and provides access to device and customer data.
+
+## API Features
+
+*   **Authentication:**
+    *   Unified `/auth` endpoint with actions: `LOGIN`, `VERIFY_OTP`, `CHANGE_PASSWORD`.
+    *   JWT-based stateless authentication.
+    *   Two-Factor Authentication (OTP).
+    *   Forced password change policy.
+    *   Password history to prevent reuse of last 6 passwords.
+    *   Account lockout after 5 failed login attempts.
+*   **Customer Management:**
+    *   CRUD operations for customers.
+    *   ACL-based permission management for customers.
+*   **Account Management:**
+    *   CRUD operations for accounts.
+    *   ACL-based permission management for accounts.
+*   **Device Management:**
+    *   Get device modem status list with advanced filtering and pagination.
+*   **Auditing:**
+    *   Comprehensive audit logging for login events and database changes.
+*   **Timezone Handling:**
+    *   Automatic conversion of date and time fields to the customer's timezone.
+
+## Recent Changes
+
+*   **New Device Modem Status API:** A new endpoint `/device/modem-status` has been added to retrieve a paginated list of device modem statuses with advanced filtering and sorting capabilities.
+*   **Timezone Handling:** The API now automatically converts all date and time fields to the customer's specified timezone.
+*   **Refactored for Scalability:** The device modem status API has been refactored to use a more scalable pagination method.
+
+## Deployment
+
+For detailed deployment instructions, please see the [DEPLOY.md](DEPLOY.md) file.
+
+## Postman Collection
+
+A Postman collection is available to help you test and interact with the API. You can import the collection from the [postman_collection.json](postman_collection.json) file.
+
+## Requirements
+
+*   PHP 8.0+ (extensions: pdo, pdo_mysql, openssl, json, mbstring)
+*   Composer
+*   MySQL 5.7+ / MariaDB 10.3+
+*   Nginx or Apache
+*   OpenSSL for JWT signing
+
+## Project Structure (key files)
+
+*   `index.php`: Entry point + CORS
+*   `routes/api.php`: Route definitions
+*   `app/controllers/`: Contains the controllers for handling API requests.
+*   `app/models/`: Contains the models for interacting with the database.
+*   `app/middleware/`: Contains the authentication middleware.
+*   `config/Database.php`: Database configuration.
+*   `.env`: Environment variables (not committed).
+
+## Database
+
+Required tables:
+
+*   `adm_account` (users)
+*   `adm_customer` (customers)
+*   `adm_password_history`
+*   `adm_loginhistory`
+*   `adm_dbchangehistory`
+*   `acl_modules`
+*   `acl_permissions`
+*   `device_info`
+*   `two_factor_authentication_details` (or equivalent for OTP)
+
+## Installation
+
+1.  Clone the repository.
+2.  Run `composer install`.
+3.  Create a `.env` file and configure your database and JWT secret.
+4.  Import the database schema.
+
+For detailed installation instructions, see the [DEPLOY.md](DEPLOY.md) file.
+
+## Core Endpoints
+
+*   `POST /v1/auth`: Authenticate a user.
+*   `POST /v1/logout`: Log out a user.
+*   `GET /v1/customers`: Get a list of customers.
+*   `GET /v1/customers/{id}`: Get a single customer by ID.
+*   `GET /v1/accounts`: Get a list of accounts.
+*   `GET /v1/accounts/{id}`: Get a single account by ID.
+*   `GET /v1/device/modem-status`: Get a list of device modem statuses.
+
+For a complete list of endpoints and parameters, please refer to the [Postman collection](postman_collection.json).
+
 
 composer install
 

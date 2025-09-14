@@ -72,6 +72,10 @@ class AccountController {
             }
         }
 
+        $customerModel = new Customer($this->db);
+        $customer = $customerModel->getCustomerById($customerId);
+        $timezone = $customer['Timezone'] ?? 'UTC';
+
         $params = [
             'limit' => $length,
             'offset' => $start,
@@ -79,7 +83,8 @@ class AccountController {
             'sort_order' => $order_dir,
             'search_query' => $search_value,
             'userType' => $userType,
-            'customerId' => $customerId
+            'customerId' => $customerId,
+            'timezone' => $timezone
         ];
 
         $result = $this->account->getAccountsPaginated($params);
@@ -96,7 +101,14 @@ class AccountController {
     }
 
     public function getById($id) {
-        $account = $this->account->getAccountById($id);
+        $token = AuthMiddleware::getDecodedToken();
+        $customerId = $token->data->customerId ?? null;
+
+        $customerModel = new Customer($this->db);
+        $customer = $customerModel->getCustomerById($customerId);
+        $timezone = $customer['Timezone'] ?? 'UTC';
+
+        $account = $this->account->getAccountById($id, $timezone);
         if ($account) {
             $this->sendResponse(200, ["status" => "success", "data" => $account]);
         } else {
@@ -143,7 +155,11 @@ class AccountController {
         $userCustomerId = $token->data->customerId ?? null;
         $updaterDisplayName = $token->data->displayName ?? 'Unknown User';
 
-        $accountToUpdate = $this->account->getAccountById($id);
+        $customerModel = new Customer($this->db);
+        $customer = $customerModel->getCustomerById($userCustomerId);
+        $timezone = $customer['Timezone'] ?? 'UTC';
+
+        $accountToUpdate = $this->account->getAccountById($id, $timezone);
         if (!$accountToUpdate) {
             $this->sendResponse(404, ["status" => "error", "message" => "Account not found."]);
             return;
@@ -175,7 +191,7 @@ class AccountController {
             return;
         }
 
-        $oldAccountData = $this->account->getAccountById($id);
+        $oldAccountData = $this->account->getAccountById($id, $timezone);
         $result = $this->account->updateAccount($id, $data);
 
         if ($result['success']) {
@@ -188,7 +204,6 @@ class AccountController {
                 }
             }
 
-            $customerModel = new Customer($this->db);
             $customer = $customerModel->getCustomerById($accountToUpdate['CustomerId']);
             $customerName = $customer['CustomerName'] ?? 'Unknown Customer';
 
@@ -207,7 +222,14 @@ class AccountController {
     }
 
     public function delete($id) {
-        $account = $this->account->getAccountById($id);
+        $token = AuthMiddleware::getDecodedToken();
+        $customerId = $token->data->customerId ?? null;
+
+        $customerModel = new Customer($this->db);
+        $customer = $customerModel->getCustomerById($customerId);
+        $timezone = $customer['Timezone'] ?? 'UTC';
+
+        $account = $this->account->getAccountById($id, $timezone);
         $accountUsername = $account['Username'] ?? 'Unknown';
         $result = $this->account->deleteAccount($id);
 
@@ -223,7 +245,14 @@ class AccountController {
         $data = json_decode(file_get_contents("php://input"), true);
         $errors = [];
 
-        $accountToUpdate = $this->account->getAccountById($id);
+        $token = AuthMiddleware::getDecodedToken();
+        $customerId = $token->data->customerId ?? null;
+
+        $customerModel = new Customer($this->db);
+        $customer = $customerModel->getCustomerById($customerId);
+        $timezone = $customer['Timezone'] ?? 'UTC';
+
+        $accountToUpdate = $this->account->getAccountById($id, $timezone);
         if (!$accountToUpdate) {
             $this->sendResponse(404, ["status" => "error", "message" => "Account not found."]);
             return;
@@ -231,7 +260,6 @@ class AccountController {
 
         $oldPermissions = $accountToUpdate['acl'] ?? [];
         $accountUsername = $accountToUpdate['Username'] ?? 'Unknown Account';
-        $customerModel = new Customer($this->db);
         $customer = $customerModel->getCustomerById($accountToUpdate['CustomerId']);
         $customerName = $customer['CustomerName'] ?? 'Unknown Customer';
 

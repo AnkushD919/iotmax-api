@@ -16,6 +16,22 @@ class Acl {
         return $modules ? array_column($modules, 'module_key') : [];
     }
 
+    public function getPermissionLevel($accountId, $moduleKey) {
+        $permission = $this->db->select('acl_permissions ap', [
+            'columns' => 'ap.permission_level',
+            'joins' => [
+                ['type' => 'INNER JOIN', 'table' => 'acl_modules am', 'on' => 'ap.module_id = am.id']
+            ],
+            'where' => [
+                'ap.account_id' => $accountId,
+                'am.module_key' => $moduleKey
+            ],
+            'single' => true
+        ]);
+
+        return $permission ? $permission['permission_level'] : 0;
+    }
+
     public function updatePermissionsForAccount($accountId, $permissions) {
         try {
             return $this->db->transaction(function($db) use ($accountId, $permissions) {
