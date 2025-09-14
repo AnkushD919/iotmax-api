@@ -162,4 +162,19 @@ class User {
             return ['success' => false, 'message' => 'Failed to update password.'];
         }
     }
+
+    /**
+     * Get the role of a user by their ID.
+     * @param int $userId
+     * @return string|null
+     */
+    public function getRole($userId) {
+        $user = $this->db->select($this->table, [
+            'columns' => 'category', // Corrected: Using 'category' column for role/type
+            'where' => ['id' => $userId],
+            'single' => true
+        ]);
+        $role = $user['category'] ?? null; // Accessing 'category'
+        return $role;
+    }
 }

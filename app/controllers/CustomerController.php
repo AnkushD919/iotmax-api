@@ -112,7 +112,7 @@ class CustomerController {
         $errors = [];
 
         // --- Validation Logic ---
-        $requiredFields = ['CustomerName', 'username', 'Email', 'ContactNo']; // Password no longer required from input
+        $requiredFields = ['CustomerName', 'username', 'Email', 'ContactNo']; 
         foreach ($requiredFields as $field) {
             if (empty($data[$field])) {
                 $errors[$field] = "The {$field} field is required.";

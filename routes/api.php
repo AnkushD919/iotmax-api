@@ -67,7 +67,7 @@ $router->mount('/v1', function () use ($router, $database) {
     });
 
     // Protected routes
-    $router->before('GET|POST|PUT|DELETE', '/v1/logout|/v1/account.*|/v1/force-password-change|/v1/customers.*|/v1/acl.*', function() {
+    $router->before('GET|POST|PUT|DELETE', '/v1/logout|/v1/account.*|/v1/force-password-change|/v1/customers.*|/v1/acl.*|/v1/accounts.*|/v1/audit-logs.*', function() {
         AuthMiddleware::protect();
     });
 
@@ -106,6 +106,31 @@ $router->mount('/v1', function () use ($router, $database) {
         (new CustomerController($database))->updatePermissions($id);
     });
 
+    // Account routes
+    $router->get('/accounts', function() use ($database) {
+        (new AccountController($database))->getAll();
+    });
+    $router->get('/accounts/{id}', function($id) use ($database) {
+        (new AccountController($database))->getById($id);
+    });
+    $router->post('/accounts', function() use ($database) {
+        (new AccountController($database))->create();
+    });
+    $router->put('/accounts/{id}', function($id) use ($database) {
+        (new AccountController($database))->update($id);
+    });
+    $router->delete('/accounts/{id}', function($id) use ($database) {
+        (new AccountController($database))->delete($id);
+    });
+    $router->post('/accounts/{id}/permissions', function($id) use ($database) {
+        (new AccountController($database))->updatePermissions($id);
+    });
+
+    // Audit Log routes
+    $router->get('/audit-logs', function() use ($database) {
+        (new AuditLogController($database))->getAll();
+    });
+
 });
 
 
@@ -125,7 +150,7 @@ set_exception_handler(function($exception) {
     echo json_encode([
         'error' => [
             'message' => 'An internal server error occurred.',
-            // 'detail' => $exception->getMessage(), // Uncomment for development debugging
+            'detail' => $exception->getMessage(), // Uncomment for development debugging
         ]
     ]);
 });

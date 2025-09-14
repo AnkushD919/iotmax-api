@@ -55,4 +55,22 @@ class AuditLog {
     public function logLogoutHistory(array $logData) {
         return $this->logLoginHistory($logData);
     }
+
+    /**
+     * Retrieves filtered, paginated, and sorted audit log entries from adm_loginhistory.
+     * @param array $filters Associative array of filters (e.g., ['AccountId' => 1, 'Action' => 'LOGIN']).
+     * @param int $limit Maximum number of records to return.
+     * @param int $offset Number of records to skip.
+     * @param array $orderBy Associative array for sorting (e.g., ['LoginDate' => 'DESC']).
+     * @return array
+     */
+    public function getFilteredLogs(array $filters = [], int $limit = 20, int $offset = 0, array $orderBy = ['LoginDate' => 'DESC']) {
+        $options = [
+            'limit' => $limit,
+            'offset' => $offset,
+            'orderBy' => $orderBy,
+            'where' => $filters
+        ];
+        return $this->db->select('adm_loginhistory', $options);
+    }
 }
