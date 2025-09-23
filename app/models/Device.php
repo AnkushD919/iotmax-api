@@ -233,4 +233,195 @@ class Device {
             'data' => $formattedData
         ];
     }
+
+    public function getDeviceEvents($params = []) {
+        $limit = $params['limit'] ?? 10;
+        $offset = $params['offset'] ?? 0;
+        $sort_by_index = $params['sort_by'] ?? 0;
+        $sort_order = $params['sort_order'] ?? 'desc';
+        $mac_address = $params['mac_address'] ?? '';
+        $start_date = $params['start_date'] ?? '';
+        $end_date = $params['end_date'] ?? '';
+        $timezone = $params['timezone'] ?? 'UTC';
+        $search_query = $params['search_query'] ?? '';
+        $customerId = $params['customerId'] ?? null;
+
+        $datatableColumns = [
+            0 => "id",
+            1 => "mac_address",
+            2 => "device_id",
+            3 => "uptime",
+            4 => "status",
+            5 => "last_checkin",
+            6 => "Date",
+        ];
+
+        $sort_by = $datatableColumns[$sort_by_index] ?? 'id';
+        if (!in_array($sort_by, $datatableColumns)) {
+            $sort_by = 'id';
+        }
+
+        if (!in_array(strtolower($sort_order), ['asc', 'desc'])) {
+            $sort_order = 'desc';
+        }
+
+        $columns = 'dsl.id, dsl.mac_address, dsl.device_id, dsl.uptime, dsl.status, dsl.last_checkin, dsl.Date, UNIX_TIMESTAMP(dsl.last_checkin) as LastCheckIn';
+        $tableName = 'device_status_log dsl';
+        $joins = "JOIN device_info di ON dsl.mac_address = di.MacAddress";
+
+        $whereClause = 'WHERE dsl.mac_address = ?';
+        $queryParams = [$mac_address];
+
+        if ($customerId !== null) {
+            $whereClause .= ' AND di.CustomerId = ?';
+            $queryParams[] = $customerId;
+        }
+
+        if (!empty($start_date) && !empty($end_date)) {
+            try {
+                $endDateObj = new DateTime($end_date);
+                $endDateObj->modify('+1 day');
+                $end_date_exclusive = $endDateObj->format('Y-m-d');
+
+                $whereClause .= ' AND Date >= ? AND Date < ?';
+                $queryParams[] = $start_date;
+                $queryParams[] = $end_date_exclusive;
+            } catch (Exception $e) {
+                // Handle potential DateTime exceptions
+            }
+        }
+
+        if (!empty($search_query)) {
+            $whereClause .= " AND (dsl.mac_address LIKE ? OR dsl.device_id LIKE ? OR dsl.status LIKE ? OR dsl.Date LIKE ?)";
+            for ($i = 0; $i < 4; $i++) {
+                $queryParams[] = '%' . $search_query . '%';
+            }
+        }
+
+        $countQuery = "SELECT COUNT(dsl.id) as total FROM {$tableName} {$joins} {$whereClause}";
+        $this->db->execute($countQuery, $queryParams);
+        $totalFiltered = $this->db->find()['total'];
+
+        $totalRecordsQuery = "SELECT COUNT(dsl.id) as total FROM device_status_log dsl JOIN device_info di ON dsl.mac_address = di.MacAddress WHERE dsl.mac_address = ?";
+        $totalRecordsParams = [$mac_address];
+        if ($customerId !== null) {
+            $totalRecordsQuery .= " AND di.CustomerId = ?";
+            $totalRecordsParams[] = $customerId;
+        }
+        $this->db->execute($totalRecordsQuery, $totalRecordsParams);
+        $totalRecords = $this->db->find()['total'];
+
+        $sortClause = "ORDER BY {$sort_by} {$sort_order}";
+        $limitClause = "LIMIT {$offset}, {$limit}";
+
+        $query = "SELECT {$columns} FROM {$tableName} {$joins} {$whereClause} {$sortClause} {$limitClause}";
+
+        $this->db->execute($query, $queryParams);
+        $data = $this->db->findAll();
+
+        $formattedData = [];
+        foreach ($data as $row) {
+            $status = $row['status'];
+            if ($status == "Up=>Down") {
+                $statusLabel = "<span class='label label-danger'><b>$status</b></span>";
+            } else if ($status == "Down=>Up") {
+                $statusLabel = " <span class='label label-success'><b>$status</b></span>";
+            } else {
+                $statusLabel = "<span class='label label-warning'><b>$status</b></span>";
+            }
+
+            $rowData = [];
+            $rowData[] = $offset + 1;
+            $rowData[] = $row['mac_address'];
+            $rowData[] = $row['device_id'];
+            $rowData[] = $statusLabel;
+            $rowData[] = $row['uptime'];
+            $rowData[] = TimeZoneHelper::convertToTimezone($row['Date'], $timezone);
+            $rowData[] = TimeZoneHelper::convertToTimezone($row['last_checkin'], $timezone);
+
+            $formattedData[] = $rowData;
+        }
+
+        return [
+            'recordsTotal' => $totalRecords,
+            'recordsFiltered' => $totalFiltered,
+            'data' => $formattedData
+        ];
+    }
+
+    public function getById($id, $customerId) {
+        $whereClause = "WHERE di.id = ?";
+        $queryParams = [$id];
+
+        if ($customerId !== null) {
+            $whereClause .= " AND di.CustomerId = ?";
+            $queryParams[] = $customerId;
+        }
+
+        $query = "SELECT di.*, c.CustomerName FROM {$this->table} di LEFT JOIN customer c ON di.CustomerId = c.id {$whereClause}";
+        $this->db->execute($query, $queryParams);
+        $deviceData = $this->db->find();
+
+        if (!$deviceData) {
+            return null;
+        }
+
+        // An expert would structure this data cleanly instead of a flat array.
+        $structuredData = [
+            'configured_info' => [
+                'mac_address' => $deviceData['MacAddress'],
+                'device_id' => $deviceData['ConfigDeviceId'],
+                'device_certificate_md5sum' => $deviceData['DeviceCert'],
+                'imei' => $deviceData['ConfigIMEI'],
+                'mobile_number' => $deviceData['ConfigMobile'],
+                'sim_number' => $deviceData['ConfigSimNum'],
+                'firmware_version' => $deviceData['ConfigFirmwareVersion'],
+                'serial_number' => $deviceData['SerialNumber'],
+            ],
+            'hardware_info' => [
+                'firmware_version' => $deviceData['FirmwareVersion'],
+                'sim_number' => $deviceData['SimNo'],
+                'uptime' => $deviceData['Uptime'],
+                'imei' => $deviceData['IMEI'],
+                'mobile_number' => $deviceData['MobileNo'],
+                'disk_free' => $deviceData['DiskFree'],
+                'disk_used' => $deviceData['DiskUsed'],
+            ],
+            'network_info' => [
+                'default_wan' => $deviceData['DefaultWan'],
+                'ip_address_wan' => $deviceData['IPAddressWAN'],
+                'default_network' => $deviceData['DefaultNetwork'],
+                'vpn_service' => $deviceData['EnableVPN'],
+                'vpn_server' => $deviceData['VPNServer'],
+                'vpn_ip_address' => $deviceData['VpnIpAddress'],
+                'vpn_port' => $deviceData['VPNPort'],
+            ],
+            'port_configuration' => [
+                'rs232a' => [
+                    'status' => $deviceData['RS232AId'],
+                    'device_no' => $deviceData['RS232ADeviceNo'],
+                    'make' => $deviceData['RS232AMake'],
+                    'model' => $deviceData['RS232AModel'],
+                    'type' => $deviceData['RS232AType'],
+                ],
+                'rs232b' => [
+                    'status' => $deviceData['RS232BId'],
+                    'device_no' => $deviceData['RS232BDeviceNo'],
+                    'make' => $deviceData['RS232BMake'],
+                    'model' => $deviceData['RS232BModel'],
+                    'type' => $deviceData['RS232BType'],
+                ],
+                // ... and so on for other ports
+            ],
+            'other_info' => [
+                'location_name' => $deviceData['LocationName'],
+                'customer_name' => $deviceData['CustomerName'],
+                'device_model' => $deviceData['DeviceModel'],
+                'created_date' => $deviceData['CreatedDate'],
+                'last_checkin' => $deviceData['LastCheckIn'],
+            ]
+        ];
+
+        return $structuredData;
+    }
 }

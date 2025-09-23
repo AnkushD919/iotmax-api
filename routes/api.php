@@ -68,7 +68,7 @@ $router->mount('/v1', function () use ($router, $database) {
     });
 
     // Protected routes
-    $router->before('GET|POST|PUT|DELETE', '/v1/logout|/v1/account.*|/v1/force-password-change|/v1/customers.*|/v1/acl.*|/v1/accounts.*|/v1/audit-logs.*', function() {
+    $router->before('GET|POST|PUT|DELETE', '/v1/logout|/v1/account.*|/v1/force-password-change|/v1/customers.*|/v1/acl.*|/v1/accounts.*|/v1/audit-logs.*|/v1/device.*', function() {
         AuthMiddleware::protect();
     });
 
@@ -135,6 +135,14 @@ $router->mount('/v1', function () use ($router, $database) {
     // Device routes
     $router->get('/device/modem-status', function() use ($database) {
         (new DeviceController($database))->getModemStatus();
+    });
+
+    $router->get('/device/events', function() use ($database) {
+        (new DeviceController($database))->getDeviceEvents();
+    });
+
+    $router->get('/devices/{id}', function($id) use ($database) {
+        (new DeviceController($database))->getDeviceById($id);
     });
 
 });
