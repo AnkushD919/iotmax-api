@@ -46,6 +46,9 @@ class AuthController {
             case 'CHANGE_PASSWORD':
                 $this->handlePasswordChange($data);
                 break;
+            case 'FORCE_CHANGE_PASSWORD':
+                $this->forceChangePassword($data);
+                break;
             default:
                 $this->sendResponse(400, ['message' => 'Invalid action specified.']);
         }
@@ -88,7 +91,7 @@ class AuthController {
         $this->userModel->resetFailLoginAttempts($account['id']);
 
         if ($account['force_password_change'] == 1) {
-            $this->sendResponse(200, ['next_action' => 'REQUIRE_PASSWORD_CHANGE', 'message' => 'For your security, you must change your password to continue.']);
+            $this->sendResponse(200, ['next_action' => 'FORCE_CHANGE_PASSWORD', 'message' => 'For your security, you must change your password to continue.']);
         } elseif ($account['EnableTwoWayAuth'] == 1) {
             $this->generateAndSendOtp($account);
         } else {
@@ -143,6 +146,46 @@ class AuthController {
             $this->logDbActivity('Password Changed', 'User successfully changed their password.', $account);
             
             $this->sendResponse(200, ['message' => 'Password changed successfully. Please log in again.']);
+        } else {
+            $this->sendResponse(500, ['message' => 'Failed to update password.']);
+        }
+    }
+
+    private function forceChangePassword($data) {
+        // 1. Validate input
+        if (empty($data->current_password) || empty($data->new_password)) {
+            $this->sendResponse(400, ['message' => 'Current password and new password are required.']);
+        }
+        
+        $account = $this->userModel->findByUsername($data->username);
+        
+        // 2. Verify the user's CURRENT password (the temporary one)
+        if (hash('sha512', $data->current_password) !== $account['Password']) {
+            $this->logDbActivity('Password Change Failed', 'Incorrect current password provided.', $account);
+            $this->sendResponse(401, ['message' => 'Your current password is incorrect.']);
+        }
+
+        // 3. Enforce password complexity and history rules
+        if (strlen($data->new_password) < 14) {
+            $this->sendResponse(400, ['message' => 'New password must be at least 14 characters long.']);
+        }
+        $newHashedPassword = hash('sha512', $data->new_password);
+        if ($this->passwordHistoryModel->isPasswordReused($account['id'], $newHashedPassword)) {
+            $this->sendResponse(400, ['message' => 'You cannot reuse one of your last 6 passwords.']);
+        }
+
+        // 4. Update the password
+        if ($this->userModel->updatePassword($account['id'], $newHashedPassword)) {
+            // 5. Save to history
+            $this->passwordHistoryModel->save($account['id'], $newHashedPassword);
+            
+            // Note: The `updatePassword` method in the User model also resets the `force_password_change` flag.
+
+            // 6. Log the activity
+            $this->logDbActivity('Forced Password Change', 'User successfully completed a forced password change.', $account);
+            
+            // 7. Issue JWT and respond
+            $this->issueJwtAndRespond($account);
         } else {
             $this->sendResponse(500, ['message' => 'Failed to update password.']);
         }
